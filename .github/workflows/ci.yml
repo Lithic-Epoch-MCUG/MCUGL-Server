@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check-and-test:
+    name: Format, Clippy & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Run all unit & E2E tests
+        run: cargo test --all-targets
+
+  build-musl-static:
+    name: Static musl build & Alpine smoke test
+    needs: check-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Install musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build static binary
+        run: chmod +x scripts/build-musl.sh && ./scripts/build-musl.sh x86_64-unknown-linux-musl
+      - name: Verify static linkage
+        run: |
+          file dist/mcugs-x86_64-unknown-linux-musl
+          ldd dist/mcugs-x86_64-unknown-linux-musl 2>&1 | grep -Eq "not a dynamic executable|statically linked"
+      - name: Smoke test in clean Alpine container
+        run: |
+          docker run --rm -v "$PWD/dist/mcugs-x86_64-unknown-linux-musl:/usr/local/bin/mcugs:ro" alpine:latest sh -c '
+            mcugs --version &&
+            mcugs doctor --json &&
+            mcugs completions bash >/dev/null
+          '
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mcugs-linux-x86_64-musl
+          path: |
+            dist/mcugs-x86_64-unknown-linux-musl
+            dist/mcugs-x86_64-unknown-linux-musl.sha256

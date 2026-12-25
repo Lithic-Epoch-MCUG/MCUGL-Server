@@ -1,0 +1,51 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mcugs-protocol",
+    "crates/mcugs-core",
+    "crates/mcugs-daemon",
+    "crates/mcugs-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/Lithic-Epoch-MCUG/MCUGL-Server"
+description = "MCUGServer (mcugs) - Headless Linux cloud server Minecraft CLI & Daemon"
+
+[workspace.dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+comfy-table = "7"
+cron = "0.15"
+crossterm = "0.28"
+dirs = "6"
+flate2 = "1"
+futures-util = "0.3"
+globset = "0.4"
+hex = "0.4"
+indicatif = "0.17"
+inquire = "0.7"
+libc = "0.2"
+ratatui = "0.29"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+sysinfo = "0.33"
+tar = "0.4"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "process", "io-util", "sync", "time", "signal", "fs"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+zstd = "0.13"
+
+mcugs-protocol = { path = "crates/mcugs-protocol" }
+mcugs-core = { path = "crates/mcugs-core" }
+mcugs-daemon = { path = "crates/mcugs-daemon" }
