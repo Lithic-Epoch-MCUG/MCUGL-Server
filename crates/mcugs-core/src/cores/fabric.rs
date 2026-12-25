@@ -116,6 +116,8 @@ pub async fn resolve_fabric(
         build: loader_ver,
         download_url,
         sha256: None,
+        sha1: None,
         filename,
+        source: "official".to_string(),
     })
 }

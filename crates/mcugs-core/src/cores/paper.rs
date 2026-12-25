@@ -113,6 +113,8 @@ pub async fn resolve_paper(
         build: detail.build.to_string(),
         download_url,
         sha256: Some(detail.downloads.application.sha256),
+        sha1: None,
         filename,
+        source: "official".to_string(),
     })
 }

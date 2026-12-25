@@ -31,9 +31,11 @@ pub struct ModInstallResult {
 /// Map a server `CoreKind` to compatible Modrinth loader identifiers.
 pub fn modrinth_loaders_for_core(kind: CoreKind) -> Vec<&'static str> {
     match kind {
-        CoreKind::Paper => vec!["paper", "spigot", "bukkit"],
+        CoreKind::Paper | CoreKind::Leaves => vec!["paper", "spigot", "bukkit"],
         CoreKind::Purpur => vec!["purpur", "paper", "spigot", "bukkit"],
+        CoreKind::Folia => vec!["folia", "paper"],
         CoreKind::Fabric => vec!["fabric"],
+        CoreKind::Forge | CoreKind::Arclight => vec!["forge"],
         CoreKind::Neoforge => vec!["neoforge"],
         CoreKind::Vanilla | CoreKind::Custom => Vec::new(),
     }

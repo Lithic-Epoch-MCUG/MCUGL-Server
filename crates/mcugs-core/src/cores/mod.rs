@@ -1,21 +1,45 @@
 pub mod fabric;
+pub mod fastmirror;
 pub mod paper;
 pub mod purpur;
 pub mod vanilla;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use tracing::warn;
 
 use crate::config::{CoreKind, GlobalConfig, ServerRecord};
 use crate::http::{
-    ProgressCallback, build_http_client, compute_file_sha256, download_file_verified,
+    ExpectedChecksum, ProgressCallback, build_http_client, compute_file_sha256,
+    download_file_with_checksum,
 };
 use crate::{CoreError, CoreResult};
 
 pub const CORE_BACKUP_DIR_NAME: &str = ".core-backups";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreDownloadSource {
+    FastMirror,
+    Official,
+}
+
+impl FromStr for CoreDownloadSource {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "fastmirror" | "mirror" => Ok(Self::FastMirror),
+            "official" | "upstream" => Ok(Self::Official),
+            other => Err(CoreError::Config(format!(
+                "不支持的核心下载源 '{other}'，可选值: fastmirror, official"
+            ))),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoreDownloadSpec {
@@ -23,8 +47,13 @@ pub struct CoreDownloadSpec {
     pub mc_version: String,
     pub build: String,
     pub download_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha1: Option<String>,
     pub filename: String,
+    #[serde(default)]
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +67,7 @@ pub struct CoreUpdateCheck {
     pub latest_sha256: Option<String>,
     pub update_available: bool,
     pub download_url: String,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +87,7 @@ pub struct CoreUpdateResult {
     pub new_build: String,
     pub new_sha256: String,
     pub backup_jar: Option<String>,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,28 +99,88 @@ pub struct CoreRollbackResult {
 }
 
 /// Resolve download URL & metadata for a server core.
+/// Uses FastMirror (`https://www.fastmirror.net/`) by default with automatic fallback to official APIs.
 pub async fn resolve_core_download(
     kind: CoreKind,
     mc_version: &str,
     build: &str,
     global_cfg: &GlobalConfig,
+    source_override: Option<CoreDownloadSource>,
 ) -> CoreResult<CoreDownloadSpec> {
-    let client = build_http_client(global_cfg)?;
-    match kind {
-        CoreKind::Paper => paper::resolve_paper(&client, mc_version, build, global_cfg).await,
-        CoreKind::Vanilla => vanilla::resolve_vanilla(&client, mc_version).await,
-        CoreKind::Purpur => purpur::resolve_purpur(&client, mc_version, build, global_cfg).await,
-        CoreKind::Fabric => fabric::resolve_fabric(&client, mc_version, build, global_cfg).await,
-        CoreKind::Custom => Err(CoreError::Config(
+    if kind == CoreKind::Custom {
+        return Err(CoreError::Config(
             "custom 核心不会自动下载，请手动放置 server.jar".to_string(),
-        )),
-        CoreKind::Neoforge => Err(CoreError::Config(
-            "neoforge 请使用官方安装器生成服务端后以 custom 模式托管".to_string(),
-        )),
+        ));
+    }
+
+    let source = match source_override {
+        Some(s) => s,
+        None => CoreDownloadSource::from_str(&global_cfg.network.core_source)?,
+    };
+
+    let client = build_http_client(global_cfg)?;
+
+    match source {
+        CoreDownloadSource::FastMirror => {
+            if fastmirror::fastmirror_core_name(kind).is_some() {
+                match fastmirror::resolve_fastmirror(&client, kind, mc_version, build, global_cfg)
+                    .await
+                {
+                    Ok(spec) => return Ok(spec),
+                    Err(fm_err) => {
+                        // Fall back to official upstream API for cores that have an official resolver.
+                        if has_official_resolver(kind) {
+                            warn!(
+                                core = %kind,
+                                mc = %mc_version,
+                                error = %fm_err,
+                                "FastMirror 查询失败，回退至官方上游 API"
+                            );
+                            return resolve_official(&client, kind, mc_version, build, global_cfg)
+                                .await;
+                        }
+                        return Err(fm_err);
+                    }
+                }
+            }
+            resolve_official(&client, kind, mc_version, build, global_cfg).await
+        }
+        CoreDownloadSource::Official => {
+            resolve_official(&client, kind, mc_version, build, global_cfg).await
+        }
     }
 }
 
-/// Download a resolved core jar to `dest_jar`, verifying SHA256 if provided.
+fn has_official_resolver(kind: CoreKind) -> bool {
+    matches!(
+        kind,
+        CoreKind::Paper | CoreKind::Vanilla | CoreKind::Purpur | CoreKind::Fabric
+    )
+}
+
+async fn resolve_official(
+    client: &reqwest::Client,
+    kind: CoreKind,
+    mc_version: &str,
+    build: &str,
+    global_cfg: &GlobalConfig,
+) -> CoreResult<CoreDownloadSpec> {
+    match kind {
+        CoreKind::Paper => paper::resolve_paper(client, mc_version, build, global_cfg).await,
+        CoreKind::Vanilla => vanilla::resolve_vanilla(client, mc_version).await,
+        CoreKind::Purpur => purpur::resolve_purpur(client, mc_version, build, global_cfg).await,
+        CoreKind::Fabric => fabric::resolve_fabric(client, mc_version, build, global_cfg).await,
+        CoreKind::Custom => Err(CoreError::Config(
+            "custom 核心不会自动下载，请手动放置 server.jar".to_string(),
+        )),
+        other => Err(CoreError::Config(format!(
+            "核心 '{other}' 仅支持通过 FastMirror 下载（请使用 `--source fastmirror`）"
+        ))),
+    }
+}
+
+/// Download a resolved core jar to `dest_jar`, verifying SHA256 or SHA1 if provided,
+/// and always returning the computed SHA256 digest.
 pub async fn download_core_jar(
     spec: &CoreDownloadSpec,
     dest_jar: &Path,
@@ -97,11 +188,19 @@ pub async fn download_core_jar(
     on_progress: Option<ProgressCallback<'_>>,
 ) -> CoreResult<String> {
     let client = build_http_client(global_cfg)?;
-    download_file_verified(
+    let expected = if let Some(ref s256) = spec.sha256 {
+        ExpectedChecksum::Sha256(s256)
+    } else if let Some(ref s1) = spec.sha1 {
+        ExpectedChecksum::Sha1(s1)
+    } else {
+        ExpectedChecksum::None
+    };
+
+    download_file_with_checksum(
         &client,
         &spec.download_url,
         dest_jar,
-        spec.sha256.as_deref(),
+        expected,
         3,
         on_progress,
     )
@@ -113,9 +212,17 @@ pub async fn check_core_update(
     record: &ServerRecord,
     target_mc: Option<&str>,
     global_cfg: &GlobalConfig,
+    source_override: Option<CoreDownloadSource>,
 ) -> CoreResult<CoreUpdateCheck> {
     let mc = target_mc.unwrap_or(&record.config.core.mc_version);
-    let spec = resolve_core_download(record.config.core.kind, mc, "latest", global_cfg).await?;
+    let spec = resolve_core_download(
+        record.config.core.kind,
+        mc,
+        "latest",
+        global_cfg,
+        source_override,
+    )
+    .await?;
 
     let update_available = spec.mc_version != record.config.core.mc_version
         || spec.build != record.config.core.build
@@ -133,6 +240,7 @@ pub async fn check_core_update(
         latest_sha256: spec.sha256,
         update_available,
         download_url: spec.download_url,
+        source: spec.source,
     })
 }
 
@@ -142,11 +250,19 @@ pub async fn update_core(
     target_mc: Option<&str>,
     target_build: Option<&str>,
     global_cfg: &GlobalConfig,
+    source_override: Option<CoreDownloadSource>,
     on_progress: Option<ProgressCallback<'_>>,
 ) -> CoreResult<CoreUpdateResult> {
     let mc = target_mc.unwrap_or(&record.config.core.mc_version);
     let build = target_build.unwrap_or("latest");
-    let spec = resolve_core_download(record.config.core.kind, mc, build, global_cfg).await?;
+    let spec = resolve_core_download(
+        record.config.core.kind,
+        mc,
+        build,
+        global_cfg,
+        source_override,
+    )
+    .await?;
 
     let workdir = record.workdir();
     let jar_path = workdir.join(&record.config.core.jar);
@@ -181,6 +297,7 @@ pub async fn update_core(
         new_build: spec.build,
         new_sha256,
         backup_jar,
+        source: spec.source,
     })
 }
 

@@ -13,8 +13,8 @@
   - 崩溃自动重启（支持退避延迟与时间窗熔断）；
   - 安全热备份（`save-off` → `save-all flush` → `.tar.gz`/`.tar.zst` 归档 → 无论成败强制 `save-on`）+ 定时 cron 备份 + 恢复前自动安全快照。
 - **核心与插件生态**：
-  - 自动探测与安装 Adoptium/Temurin JDK（含 SHA256 校验）；
-  - 支持 `paper` / `purpur` / `fabric` / `vanilla` / `custom` 核心下载、`core check/update/rollback`；
+  - 自动探测与安装 Linux JDK（内置清华 TUNA Adoptium 镜像 → Azul Zulu 官方 SHA256 → Adoptium API 多源自动回退，也支持 `--source tuna|zulu|adoptium`）；
+  - 默认通过 [FastMirror](https://www.fastmirror.net/) 高速镜像下载服务端核心（支持 `paper` / `purpur` / `leaves` / `folia` / `fabric` / `forge` / `arclight` / `vanilla` / `custom`，失败时自动回退上游官方 API，支持 `core list/check/update/rollback`）；
   - 对接 Modrinth API，支持 `mod search / add / remove / update / list` 并同步锁定至声明式 `mcug.toml`。
 - **全屏 TUI 与运维工具**：`mcugs ui` 多服管理面板、`mcugs doctor` 云服务器体检、`mcugs service install` systemd 集成、`mcugs completions` 自动补全。
 

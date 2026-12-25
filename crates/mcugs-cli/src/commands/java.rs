@@ -1,10 +1,11 @@
 use std::io::IsTerminal;
+use std::str::FromStr;
 
 use clap::{Args, Subcommand};
 use comfy_table::{Cell, Table, presets::UTF8_FULL_CONDENSED};
 use indicatif::{ProgressBar, ProgressStyle};
 use mcugs_core::config::{GlobalConfig, ServerRegistry};
-use mcugs_core::java::{install_java, list_java_installations};
+use mcugs_core::java::{JavaDownloadSource, install_java, list_java_installations};
 use mcugs_protocol::exit_code;
 
 use crate::{AppContext, CliError, CliResult};
@@ -19,10 +20,13 @@ pub struct JavaArgs {
 pub enum JavaAction {
     /// 列出已安装（托管及系统）的 Java 运行时
     List,
-    /// 从 Adoptium/Temurin 下载并安装指定主版本的 JDK（含 SHA256 校验）
+    /// 自动下载并安装指定主版本的 Linux JDK（默认自动切换清华 TUNA / Azul Zulu / Adoptium）
     Install {
         /// Java 主版本号（如 21, 17, 8）
         version: u32,
+        /// 可选：显式指定下载源 (auto | tuna | zulu | adoptium)
+        #[arg(long)]
+        source: Option<String>,
     },
     /// 为指定服务器切换使用的 Java 主版本
     Use {
@@ -65,13 +69,17 @@ pub async fn run(ctx: &AppContext, args: JavaArgs) -> CliResult<()> {
             println!("{table}");
             Ok(())
         }
-        JavaAction::Install { version } => {
+        JavaAction::Install { version, source } => {
             let global_cfg = GlobalConfig::load(&ctx.paths)?;
+            let source_override = match source.as_deref() {
+                Some(s) => Some(JavaDownloadSource::from_str(s)?),
+                None => None,
+            };
             let pb = if !ctx.json && std::io::stderr().is_terminal() {
                 let bar = ProgressBar::new(0);
                 bar.set_style(
                     ProgressStyle::with_template(
-                        "{spinner:.green} 下载 Temurin JDK {msg} [{bar:30.cyan/blue}] {bytes}/{total_bytes} ({eta})",
+                        "{spinner:.green} 下载 JDK {msg} [{bar:30.cyan/blue}] {bytes}/{total_bytes} ({eta})",
                     )
                     .unwrap()
                     .progress_chars("#>-"),
@@ -91,8 +99,14 @@ pub async fn run(ctx: &AppContext, args: JavaArgs) -> CliResult<()> {
                 }
             };
 
-            let installed =
-                install_java(version, &ctx.paths, &global_cfg, Some(&mut progress_cb)).await?;
+            let installed = install_java(
+                version,
+                &ctx.paths,
+                &global_cfg,
+                source_override,
+                Some(&mut progress_cb),
+            )
+            .await?;
             if let Some(bar) = pb {
                 bar.finish_with_message(format!("{} 安装完成", installed.version_string));
             }
@@ -100,8 +114,10 @@ pub async fn run(ctx: &AppContext, args: JavaArgs) -> CliResult<()> {
             if ctx.json {
                 println!("{}", serde_json::to_string_pretty(&installed).unwrap());
             } else {
+                let provider = installed.provider.as_deref().unwrap_or("JDK");
                 println!(
-                    "已安装 Temurin JDK {} ({}) -> {}",
+                    "已安装 {} {} ({}) -> {}",
+                    provider,
                     installed.major,
                     installed.version_string,
                     installed.binary.display()

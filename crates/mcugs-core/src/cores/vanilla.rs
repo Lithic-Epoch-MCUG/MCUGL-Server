@@ -85,6 +85,8 @@ pub async fn resolve_vanilla(client: &Client, mc_version: &str) -> CoreResult<Co
         build: resolved_mc.clone(),
         download_url: server_asset.url,
         sha256: None,
+        sha1: None,
         filename: format!("vanilla-{resolved_mc}.jar"),
+        source: "official".to_string(),
     })
 }

@@ -27,7 +27,17 @@ pub struct NetworkConfig {
     #[serde(default)]
     pub proxy: String,
     #[serde(default)]
+    pub core_source: String,
+    #[serde(default)]
+    pub java_source: String,
+    #[serde(default)]
+    pub fastmirror_api: String,
+    #[serde(default)]
     pub adoptium_api: String,
+    #[serde(default)]
+    pub tuna_adoptium_mirror: String,
+    #[serde(default)]
+    pub azul_api: String,
     #[serde(default)]
     pub paper_api: String,
     #[serde(default)]
@@ -121,7 +131,11 @@ pub enum CoreKind {
     Vanilla,
     Paper,
     Purpur,
+    Leaves,
+    Folia,
     Fabric,
+    Forge,
+    Arclight,
     Neoforge,
     Custom,
 }
@@ -132,14 +146,21 @@ impl CoreKind {
             Self::Vanilla => "vanilla",
             Self::Paper => "paper",
             Self::Purpur => "purpur",
+            Self::Leaves => "leaves",
+            Self::Folia => "folia",
             Self::Fabric => "fabric",
+            Self::Forge => "forge",
+            Self::Arclight => "arclight",
             Self::Neoforge => "neoforge",
             Self::Custom => "custom",
         }
     }
 
     pub fn is_plugin_server(&self) -> bool {
-        matches!(self, Self::Paper | Self::Purpur)
+        matches!(
+            self,
+            Self::Paper | Self::Purpur | Self::Leaves | Self::Folia
+        )
     }
 
     pub fn mod_dir_name(&self) -> &'static str {
@@ -165,11 +186,15 @@ impl FromStr for CoreKind {
             "vanilla" => Ok(Self::Vanilla),
             "paper" => Ok(Self::Paper),
             "purpur" => Ok(Self::Purpur),
+            "leaves" => Ok(Self::Leaves),
+            "folia" => Ok(Self::Folia),
             "fabric" => Ok(Self::Fabric),
+            "forge" => Ok(Self::Forge),
+            "arclight" => Ok(Self::Arclight),
             "neoforge" => Ok(Self::Neoforge),
             "custom" => Ok(Self::Custom),
             other => Err(CoreError::Config(format!(
-                "不支持的核心类型 '{other}'，可选值: vanilla, paper, purpur, fabric, neoforge, custom"
+                "不支持的核心类型 '{other}'，可选值: vanilla, paper, purpur, leaves, folia, fabric, forge, arclight, neoforge, custom"
             ))),
         }
     }

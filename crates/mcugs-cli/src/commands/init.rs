@@ -9,7 +9,7 @@ use inquire::{Confirm, Select, Text};
 use mcugs_core::config::{
     CoreKind, GlobalConfig, JvmPreset, ServerConfig, ServerRegistry, validate_server_name,
 };
-use mcugs_core::cores::{download_core_jar, resolve_core_download};
+use mcugs_core::cores::{CoreDownloadSource, download_core_jar, resolve_core_download};
 use mcugs_core::jvm::{
     check_memory_oom_warning, format_bytes_human, parse_memory_bytes, read_host_memory,
     recommend_memory,
@@ -23,9 +23,13 @@ pub struct InitArgs {
     /// 服务器名称（交互模式下可省略）
     pub name: Option<String>,
 
-    /// 服务端核心类型 (paper | vanilla | purpur | fabric | neoforge | custom)
+    /// 服务端核心类型 (paper | purpur | leaves | folia | fabric | forge | arclight | vanilla | custom)
     #[arg(long)]
     pub core: Option<String>,
+
+    /// 核心下载源 (fastmirror | official，默认 fastmirror)
+    #[arg(long)]
+    pub source: Option<String>,
 
     /// Minecraft 版本号（如 1.21.4 或 latest）
     #[arg(long = "mc")]
@@ -99,7 +103,10 @@ pub async fn run(ctx: &AppContext, args: InitArgs) -> CliResult<()> {
     let core_kind = match args.core {
         Some(c) => CoreKind::from_str(&c)?,
         None if interactive => {
-            let options = vec!["paper", "vanilla", "purpur", "fabric", "custom"];
+            let options = vec![
+                "paper", "purpur", "leaves", "folia", "fabric", "vanilla", "forge", "arclight",
+                "custom",
+            ];
             let chosen = Select::new("选择服务端核心:", options)
                 .prompt()
                 .map_err(|e| CliError::new(exit_code::USAGE_OR_CONFIG_ERROR, e.to_string()))?;
@@ -223,11 +230,16 @@ pub async fn run(ctx: &AppContext, args: InitArgs) -> CliResult<()> {
     // Download server core jar unless skipped or custom.
     if !args.skip_download && core_kind != CoreKind::Custom {
         let global_cfg = GlobalConfig::load(&ctx.paths)?;
+        let source_override = match args.source.as_deref() {
+            Some(s) => Some(CoreDownloadSource::from_str(s)?),
+            None => None,
+        };
         let spec = resolve_core_download(
             core_kind,
             &cfg.core.mc_version,
             &cfg.core.build,
             &global_cfg,
+            source_override,
         )
         .await?;
 
@@ -241,7 +253,7 @@ pub async fn run(ctx: &AppContext, args: InitArgs) -> CliResult<()> {
                 .unwrap()
                 .progress_chars("#>-"),
             );
-            bar.set_message(spec.filename.clone());
+            bar.set_message(format!("{} ({})", spec.filename, spec.source));
             Some(bar)
         } else {
             None
@@ -259,7 +271,10 @@ pub async fn run(ctx: &AppContext, args: InitArgs) -> CliResult<()> {
         let sha256 =
             download_core_jar(&spec, &jar_path, &global_cfg, Some(&mut progress_cb)).await?;
         if let Some(bar) = pb {
-            bar.finish_with_message(format!("{} (SHA256 校验通过)", spec.filename));
+            bar.finish_with_message(format!(
+                "{} (校验通过, 来源: {})",
+                spec.filename, spec.source
+            ));
         }
 
         cfg.core.mc_version = spec.mc_version;

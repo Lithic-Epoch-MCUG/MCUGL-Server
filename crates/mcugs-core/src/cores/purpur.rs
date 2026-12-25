@@ -84,6 +84,8 @@ pub async fn resolve_purpur(
         build: resolved_build,
         download_url,
         sha256: None,
+        sha1: None,
         filename,
+        source: "official".to_string(),
     })
 }
